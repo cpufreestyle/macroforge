@@ -240,3 +240,87 @@ test("engine: clearRunning releases the re-entry guard", function()
   truthy(ok2, "re-run must start after clearRunning: " .. tostring(reason2))
   eq(2, engine:runCount())
 end)
+
+-- ------------------------------------------------------------- the run log
+-- The editor's Runs tab reads engine:recentRuns(). A fake clock drives the
+-- engine's `now` so durations are asserted exactly instead of racing the
+-- real clock. The fake env's autoTimers fire synchronously, so a chain of
+-- plain actions completes without yielding: the clock only advances when a
+-- parked timer is released, which is exactly what these tests control.
+
+local function clock(start)
+  local t = start
+  local c = { tick = function(dt) t = t + (dt or 1) end }
+  return function() return t end, c
+end
+
+test("engine: a completed run is logged with its duration", function()
+  local now, ck = clock(10)
+  local engine = engineMod.new({ notify = function() end, now = now })
+  local env = fake.new()
+  env.autoTimers = false
+  local timerFn = nil
+  env.timerAfter = function(seconds, fn) timerFn = fn end
+  engine:playMacro(simpleMacro("log-ok", { "notify", "delay" }), {
+    env = env, playMacro = function() end,
+  })
+  eq(0, #engine:recentRuns(), "the run is in flight, parked on the timer")
+  ck.tick(0.5)
+  timerFn()
+  local runs = engine:recentRuns()
+  eq(1, #runs, "one finished run")
+  eq("log-ok", runs[1].id)
+  eq("log-ok", runs[1].name)
+  eq("ok", runs[1].outcome)
+  eq(0.5, runs[1].duration, "duration spans the parked timer")
+  eq(nil, runs[1].reason, "a clean run carries no reason")
+  truthy(type(runs[1].at) == "number", "wall-clock timestamp recorded")
+end)
+
+test("engine: a failed run is logged with the reason", function()
+  local engine = engineMod.new({ notify = function() end, now = clock(0, 1) })
+  engine:playMacro(simpleMacro("log-fail", { "boom" }), {
+    env = fake.new(), playMacro = function() end,
+  })
+  local runs = engine:recentRuns()
+  eq(1, #runs)
+  eq("failed", runs[1].outcome)
+  truthy(tostring(runs[1].reason):find("kaboom", 1, true) ~= nil, "reason carries the error: " .. tostring(runs[1].reason))
+end)
+
+test("engine: a refused re-entry is logged without starting", function()
+  local pending = nil
+  local engine = engineMod.new({
+    notify = function() end, now = clock(0, 1),
+    -- Park the first run so its guard stays held.
+    schedule = function(_, fn) pending = fn end,
+  })
+  engine:playMacro(simpleMacro("log-refused", { "delay" }), {
+    env = fake.new(), playMacro = function() end,
+  })
+  eq(0, #engine:recentRuns(), "an in-flight run is not logged yet")
+  local ok, reason = engine:playMacro(simpleMacro("log-refused", { "delay" }), {
+    env = fake.new(), playMacro = function() end,
+  })
+  falsy(ok)
+  eq("macro is already running", reason)
+  local runs = engine:recentRuns()
+  eq(1, #runs, "only the refusal is logged")
+  eq("refused", runs[1].outcome)
+  eq("macro is already running", runs[1].reason)
+  eq(nil, runs[1].duration, "a refused run never started, so it has no duration")
+  eq(1, engine:runCount(), "a refused run does not count as started")
+end)
+
+test("engine: the run log is bounded and newest first", function()
+  local engine = engineMod.new({ notify = function() end, now = clock(0, 0) })
+  for i = 1, 60 do
+    engine:playMacro(simpleMacro("log-n" .. i, { "notify" }), {
+      env = fake.new(), playMacro = function() end,
+    })
+  end
+  local runs = engine:recentRuns()
+  eq(50, #runs, "capped at 50 entries")
+  eq("log-n60", runs[1].id, "newest first")
+  eq("log-n11", runs[50].id, "the oldest ten were dropped")
+end)

@@ -22,6 +22,13 @@ function engine.new(opts)
     -- the counter of the run on top, so a nested macro and a macro the event
     -- loop interleaved with it never move each other's depth.
     _active = {},
+    -- Ring buffer of finished runs, oldest first, newest last. Bounded so a
+    -- long session never grows it; the editor's Runs tab reads it.
+    -- `now` measures elapsed wall time: os.time() by default (whole seconds,
+    -- consistent with the rest of the codebase), the Hammerspoon wiring
+    -- injects hs.timer.secondsSinceEpoch() for sub-second precision.
+    _log = {},
+    now = opts.now or os.time,
   }, engine)
 
   -- The one skip hook for the whole engine. The env is a single session-wide
@@ -35,6 +42,23 @@ function engine.new(opts)
   end
 
   return self
+end
+
+local LOG_LIMIT = 50
+
+-- Appends a finished run to the ring buffer, dropping the oldest past the
+-- limit. `entry` carries id, name, outcome ("ok"/"failed"/"refused"),
+-- duration seconds, the failing reason and an absolute timestamp.
+function engine:logRun(entry)
+  self._log[#self._log + 1] = entry
+  while #self._log > LOG_LIMIT do table.remove(self._log, 1) end
+end
+
+-- Newest first, as plain tables safe to JSON-encode.
+function engine:recentRuns()
+  local out = {}
+  for i = #self._log, 1, -1 do out[#out + 1] = self._log[i] end
+  return out
 end
 
 -- playMacro(macro, callbacks)
@@ -71,11 +95,13 @@ function engine:playMacro(macro, callbacks)
   local id = macro.id or macro.name or "?"
   if self._running[id] then
     local reason = "macro is already running"
+    self:logRun({ id = id, name = macro.name, outcome = "refused", reason = reason, at = os.time() })
     if callbacks.onError then callbacks.onError(reason) end
     return false, reason
   end
   self._running[id] = true
   self._runs = self._runs + 1
+  local startedAt = self.now()
   -- Re-entry is refused above, so no other run of this macro is in flight and
   -- the depth always starts at zero here.
   local skipDepth = 0
@@ -87,6 +113,8 @@ function engine:playMacro(macro, callbacks)
   local function fail(reason)
     finished = true
     self._running[id] = nil
+    self:logRun({ id = id, name = macro.name, outcome = "failed", reason = tostring(reason),
+      duration = math.max(0, self.now() - startedAt), at = os.time() })
     self:notify("Macroforge", string.format("%s: %s", macro.name, tostring(reason)))
     if callbacks.onError then callbacks.onError(reason) end
   end
@@ -146,6 +174,8 @@ function engine:playMacro(macro, callbacks)
     if index > #chain then
       finished = true
       self._running[id] = nil
+      self:logRun({ id = id, name = macro.name, outcome = "ok",
+        duration = math.max(0, self.now() - startedAt), at = os.time() })
       if callbacks.onComplete then callbacks.onComplete() end
       return
     end

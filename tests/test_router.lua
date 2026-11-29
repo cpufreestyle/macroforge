@@ -299,3 +299,26 @@ test("router: the editor page is served without browser caching", function()
   eq("no-store", headers["Cache-Control"],
     "a cached page would hide a server-side editor.html refresh")
 end)
+
+-- Run history is read-only and newest first, served from the injected
+-- engine view; without one the endpoint refuses instead of guessing.
+test("router: /api/runs serves the engine run log", function()
+  local files = {}
+  local bare = routerMod.new({ store = storeMod.new({ fs = memoryFs(files), macrosDir = "/m" }), editorHTML = "" })
+  eq(501, bare:route("GET", "/macroforge/api/runs", ""))
+  local router2 = routerMod.new({
+    store = storeMod.new({ fs = memoryFs(files), macrosDir = "/m" }), editorHTML = "",
+    recentRuns = function()
+      return {
+        { id = "b", name = "B", outcome = "ok", duration = 1.5, at = 200 },
+        { id = "a", name = "A", outcome = "failed", reason = "boom", at = 100 },
+      }
+    end,
+  })
+  local status, body = router2:route("GET", "/macroforge/api/runs", "")
+  eq(200, status)
+  local decoded = json.decode(body)
+  eq("b", decoded.runs[1].id, "newest first")
+  eq("failed", decoded.runs[2].outcome)
+  eq("boom", decoded.runs[2].reason)
+end)

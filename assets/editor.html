@@ -974,6 +974,8 @@
   <div class="spacer"></div>
   <button type="button" id="btn-simple" class="ghost" aria-pressed="false" title="简单模式：只保留名称、触发方式和动作，隐藏 ID、JSON 等高级选项。">简单模式</button>
   <button type="button" id="btn-ai-help" class="ghost" title="让 AI 解释当前宏、排查问题或给出改进建议。">AI 助手</button>
+  <button type="button" id="btn-runs" class="ghost" title="最近 50 次宏运行的结果、耗时与失败原因。">运行记录</button>
+  <button type="button" id="btn-conflicts" class="ghost" title="检查设置快捷键与各宏热键是否互相冲突。">热键冲突</button>
   <button type="button" id="btn-tutorial" class="ghost" title="重新显示顶部四步入门卡片。">教程</button>
   <button type="button" id="btn-reload" class="ghost" title="丢弃未存储的修改，重新读取磁盘上的宏文件。">重新载入</button>
   <button type="button" id="btn-run" class="ghost" aria-keyshortcuts="Enter" title="先存储（如有修改），再立刻运行一次当前宏。">运行</button>
@@ -1097,6 +1099,43 @@
   .ai-help-status { margin-right: auto; font-size: 12px; color: #666; }
   .ai-actions { align-items: center; }
   .ai-answer { margin: 0; padding: 10px 12px; background: #f5f5f7; border-radius: 8px; white-space: pre-wrap; font-size: 12px; line-height: 1.55; max-height: 46vh; overflow: auto; }
+</style>
+<div id="conflicts-overlay" hidden>
+  <div class="ai-help-modal" role="dialog" aria-modal="true" aria-label="热键冲突">
+    <h3>热键冲突</h3>
+    <p class="ai-help-context">设置入口与各宏热键共用同一组合键时列在这里。发生冲突时 Hammerspoon 会静默让位——先到先得。</p>
+    <div class="runs-list" id="conflicts-list" aria-live="polite">正在加载…</div>
+    <div class="ai-actions">
+      <button type="button" id="conflicts-close" class="ghost">关闭</button>
+      <button type="button" id="conflicts-refresh" class="primary">刷新</button>
+    </div>
+  </div>
+</div>
+<div id="runs-overlay" hidden>
+  <div class="ai-help-modal" role="dialog" aria-modal="true" aria-label="运行记录">
+    <h3>运行记录</h3>
+    <p class="ai-help-context">最近 50 次，最新在上。失败原因只保留一句话，详情看 Hammerspoon 控制台。</p>
+    <div class="runs-list" id="runs-list" aria-live="polite">正在加载…</div>
+    <div class="ai-actions">
+      <button type="button" id="runs-close" class="ghost">关闭</button>
+      <button type="button" id="runs-refresh" class="primary">刷新</button>
+    </div>
+  </div>
+</div>
+<style>
+  .runs-list { max-height: 50vh; overflow: auto; display: grid; gap: 6px; }
+  .runs-row { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: 8px; background: #f5f5f7; font-size: 12px; }
+  .runs-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; }
+  .runs-dot.ok { background: #34c759; }
+  .runs-dot.failed { background: #ff453a; }
+  .runs-dot.refused { background: #ff9f0a; }
+  .runs-name { font-weight: 600; }
+  .runs-meta { color: #86868b; font-variant-numeric: tabular-nums; }
+  .runs-reason { color: #b25000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
+  @media (prefers-color-scheme: dark) {
+    .runs-row { background: #2c2c2e; }
+    .runs-reason { color: #ffb340; }
+  }
 </style>
 <div id="ai-help-overlay" hidden>
   <div class="ai-help-modal" role="dialog" aria-modal="true" aria-label="AI 助手">
@@ -2801,7 +2840,102 @@
     $('btn-ai-new').addEventListener('click', openAiModal);
     $('ai-cancel').addEventListener('click', closeAiModal);
     $('ai-go').addEventListener('click', aiSubmit);
-    $('btn-ai-help').addEventListener('click', openAiHelp);
+    $('btn-conflicts').addEventListener('click', function () {
+  $('conflicts-overlay').hidden = false;
+  loadConflicts();
+});
+$('conflicts-close').addEventListener('click', function () { $('conflicts-overlay').hidden = true; });
+$('conflicts-refresh').addEventListener('click', loadConflicts);
+$('conflicts-overlay').addEventListener('click', function (event) {
+  if (event.target === $('conflicts-overlay')) $('conflicts-overlay').hidden = true;
+});
+function loadConflicts() {
+  var host = $('conflicts-list');
+  host.textContent = '正在加载…';
+  api('/api/hotkey-conflicts').then(function (data) {
+    var groups = (data && data.conflicts) || [];
+    host.textContent = '';
+    if (!groups.length) {
+      host.textContent = '没有冲突——每个组合键都只有一个主人。';
+      return;
+    }
+    groups.forEach(function (group) {
+      var row = document.createElement('div');
+      row.className = 'runs-row';
+      var dot = document.createElement('span');
+      dot.className = 'runs-dot refused';
+      row.appendChild(dot);
+      var combo = document.createElement('span');
+      combo.className = 'runs-name';
+      combo.textContent = group.combo;
+      row.appendChild(combo);
+      var owners = document.createElement('span');
+      owners.className = 'runs-meta';
+      owners.textContent = group.owners.join(' · ');
+      owners.title = owners.textContent;
+      row.appendChild(owners);
+      host.appendChild(row);
+    });
+  }).catch(function (err) {
+    host.textContent = '无法加载冲突：' + err.message;
+  });
+}
+$('btn-runs').addEventListener('click', function () {
+  $('runs-overlay').hidden = false;
+  loadRuns();
+});
+$('runs-close').addEventListener('click', function () { $('runs-overlay').hidden = true; });
+$('runs-refresh').addEventListener('click', loadRuns);
+$('runs-overlay').addEventListener('click', function (event) {
+  if (event.target === $('runs-overlay')) $('runs-overlay').hidden = true;
+});
+function loadRuns() {
+  var host = $('runs-list');
+  host.textContent = '正在加载…';
+  api('/api/runs').then(function (data) {
+    var runs = (data && data.runs) || [];
+    host.textContent = '';
+    if (!runs.length) {
+      host.textContent = '还没有运行记录——跑一个宏就会出现在这里。';
+      return;
+    }
+    var fmt = function (seconds) {
+      if (seconds == null) return '';
+      if (seconds < 1) return Math.round(seconds * 1000) + 'ms';
+      return seconds.toFixed(seconds < 10 ? 2 : 1) + 's';
+    };
+    var when = function (at) {
+      var d = new Date(at * 1000);
+      return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+    };
+    runs.forEach(function (run) {
+      var row = document.createElement('div');
+      row.className = 'runs-row';
+      var dot = document.createElement('span');
+      dot.className = 'runs-dot ' + (run.outcome || 'ok');
+      row.appendChild(dot);
+      var name = document.createElement('span');
+      name.className = 'runs-name';
+      name.textContent = run.name || run.id;
+      row.appendChild(name);
+      var meta = document.createElement('span');
+      meta.className = 'runs-meta';
+      meta.textContent = (when(run.at) || '') + (run.duration != null ? ' · ' + fmt(run.duration) : '');
+      row.appendChild(meta);
+      if (run.reason) {
+        var why = document.createElement('span');
+        why.className = 'runs-reason';
+        why.textContent = run.reason;
+        why.title = run.reason;
+        row.appendChild(why);
+      }
+      host.appendChild(row);
+    });
+  }).catch(function (err) {
+    host.textContent = '无法加载运行记录：' + err.message;
+  });
+}
+$('btn-ai-help').addEventListener('click', openAiHelp);
     $('ai-help-close').addEventListener('click', closeAiHelp);
     $('ai-help-go').addEventListener('click', function () { askAiHelp(); });
     $('ai-help-chips').addEventListener('click', function (event) {

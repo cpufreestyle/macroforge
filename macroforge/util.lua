@@ -129,4 +129,43 @@ function util.encodeMacroForPrompt(macro, maxBytes)
   return encoded:sub(1, maxBytes), dropped, true
 end
 
+-- Canonical "cmd+ctrl+alt+m" style label for a hotkey setting
+-- ({mods = {...} or "cmd,ctrl", key = "m"}), used by the conflict scan.
+function util.hotkeyLabel(mods, key)
+  local list = type(mods) == "table" and mods or util.splitMods(mods)
+  local ordered = {}
+  local order = { ctrl = 1, alt = 2, shift = 3, cmd = 4, fn = 5 }
+  for _, m in ipairs(list) do ordered[#ordered + 1] = m end
+  table.sort(ordered, function(a, b)
+    return (order[a] or 9) < (order[b] or 9)
+  end)
+  local label = table.concat(ordered, "+")
+  if key and key ~= "" then
+    label = label == "" and tostring(key) or (label .. "+" .. tostring(key))
+  end
+  return label
+end
+
+-- Cross-references every bound hotkey -- the settings entry points and each
+-- macro's hotkey trigger -- and returns the groups that share one combo.
+-- entries: array of { label = "打开面板", combo = "cmd+alt+m" }.
+-- Returns an array of { combo = ..., owners = { label, ... } } with two or
+-- more owners, sorted by combo.
+function util.hotkeyConflicts(entries)
+  local byCombo = {}
+  for _, e in ipairs(entries or {}) do
+    local combo = tostring(e.combo or ""):lower()
+    if combo ~= "" then
+      byCombo[combo] = byCombo[combo] or { combo = combo, owners = {} }
+      byCombo[combo].owners[#byCombo[combo].owners + 1] = tostring(e.label or "?")
+    end
+  end
+  local out = {}
+  for _, group in pairs(byCombo) do
+    if #group.owners >= 2 then out[#out + 1] = group end
+  end
+  table.sort(out, function(a, b) return a.combo < b.combo end)
+  return out
+end
+
 return util

@@ -279,6 +279,7 @@ local function defaultSettings()
     editorPort    = 8099,
     menubar       = true,
     requestTimeoutSeconds = 30,
+    desktopMacro  = "ai-translate",
     -- An LLM round trip takes tens of seconds even on a loopback gateway,
     -- so the AI path gets its own budget instead of the 30s HTTP one.
     aiTimeoutSeconds = 120,
@@ -539,6 +540,38 @@ local function makeAiCreator(env, store, notify)
   end
 end
 
+
+-- Every hotkey Macroforge binds, for the editor's conflict scan: the three
+-- settings entry points plus each enabled macro's hotkey trigger.
+local function collectHotkeyEntries()
+  local entries = {}
+  local settings = state.settings or {}
+  local labels = {
+    chooserHotkey = "打开面板",
+    editorHotkey = "打开编辑器",
+    reloadHotkey = "重新载入",
+  }
+  for _, name in ipairs({ "chooserHotkey", "editorHotkey", "reloadHotkey" }) do
+    local conf = settings[name]
+    if type(conf) == "table" and conf.key then
+      entries[#entries + 1] = {
+        label = labels[name] .. "（设置）",
+        combo = util.hotkeyLabel(conf.mods, conf.key),
+      }
+    end
+  end
+  for _, macro in ipairs(state.store and state.store.macros or {}) do
+    if macro.enabled ~= false and macro.trigger and macro.trigger.type == "hotkey" then
+      local params = macro.trigger.parameters or {}
+      entries[#entries + 1] = {
+        label = "宏「" .. tostring(macro.name or macro.id) .. "」",
+        combo = util.hotkeyLabel(params.mods, params.key),
+      }
+    end
+  end
+  return util.hotkeyConflicts(entries)
+end
+
 function Macroforge.startEditor()
   if not state then return nil end
   local hsInstance = state.hs
@@ -652,6 +685,14 @@ function Macroforge.startEditor()
     aiCreate = makeAiCreator(state.env, state.store, Macroforge.notify),
     aiModels = aiModels,
     aiAsk = aiAsk,
+    -- state.engine does not exist yet at this point (the engine is built
+    -- below), so resolve it lazily; reload() rebuilds the engine and the
+    -- closure keeps serving the current instance.
+    recentRuns = function()
+      if state.engine then return state.engine:recentRuns() end
+      return {}
+    end,
+    hotkeyConflicts = collectHotkeyEntries,
   })
   state.server = editorMod.start({
     hs = hsInstance,
@@ -688,6 +729,8 @@ function Macroforge.start(opts)
   local engine = engineMod.new({
     schedule = function(seconds, fn) hsInstance.timer.doAfter(seconds, fn) end,
     notify = notify,
+    -- Sub-second wall clock for run durations in the Runs panel.
+    now = function() return hsInstance.timer.secondsSinceEpoch() end,
   })
   local store = storeMod.new({ fs = hsfs.new(hsInstance), macrosDir = p.macrosDir })
 

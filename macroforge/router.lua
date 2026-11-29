@@ -73,6 +73,8 @@ function router.new(opts)
     aiCreate = opts.aiCreate,
     aiModels = opts.aiModels,
     aiAsk = opts.aiAsk,
+    recentRuns = opts.recentRuns,
+    hotkeyConflicts = opts.hotkeyConflicts,
   }, router)
 end
 
@@ -224,6 +226,25 @@ function router:route(method, path, body, headers)
     end
     local models, pending = self.aiModels()
     return send(200, json.encode({ models = models or {}, pending = pending and true or false }))
+  end
+
+
+  -- Run history for the editor's Runs panel: id, name, outcome, duration,
+  -- failure reason and when it finished, newest first. Read-only.
+  if method == "GET" and path == BASE .. "/api/runs" then
+    if not self.recentRuns then
+      return send(501, json.encode({ error = "run history is not configured" }))
+    end
+    return send(200, json.encode({ runs = self.recentRuns() }))
+  end
+
+  -- Hotkey conflicts: the settings entry points and every macro's hotkey
+  -- trigger, cross-referenced. Empty list means no combo is shared.
+  if method == "GET" and path == BASE .. "/api/hotkey-conflicts" then
+    if not self.hotkeyConflicts then
+      return send(501, json.encode({ error = "conflict scanning is not configured" }))
+    end
+    return send(200, json.encode({ conflicts = self.hotkeyConflicts() }))
   end
 
   -- AI helper: a question goes in, a ticket comes back; the reply is polled

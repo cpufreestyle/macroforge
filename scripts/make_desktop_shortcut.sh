@@ -115,13 +115,17 @@ PLIST
 
 cat > "$APP/Contents/MacOS/run" <<'RUN'
 #!/bin/sh
-open "http://127.0.0.1:8099/macroforge/?id=ai-translate"
+# Everything is derived from settings.json -- no hardcoded port or macro id.
+SETTINGS="$HOME/.hammerspoon/macroforge/settings.json"
+PORT=$(python3 -c "import json;print(json.load(open('$SETTINGS')).get('editorPort',8099))" 2>/dev/null || echo 8099)
+MACRO=$(python3 -c "import json;print(json.load(open('$SETTINGS')).get('desktopMacro','ai-translate'))" 2>/dev/null || echo ai-translate)
+open "http://127.0.0.1:$PORT/macroforge/?id=$MACRO"
 HS="/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"
 if ! pgrep -xq Hammerspoon; then
   open -a Hammerspoon
   sleep 5
 fi
-"$HS" -c 'Macroforge.playMacro("ai-translate")' >/dev/null 2>&1
+"$HS" -c "Macroforge.playMacro('$MACRO')" >/dev/null 2>&1
 osascript -e 'display notification "AI 翻译已触发，几秒后系统通知会弹出英文译文。" with title "Macroforge"' >/dev/null 2>&1
 RUN
 chmod +x "$APP/Contents/MacOS/run"
