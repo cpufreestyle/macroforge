@@ -15,8 +15,9 @@
 | `router.lua` | dependency-free HTTP API that backs the web editor. |
 | `conditions.lua` | the predicates behind `if`: app state, screens, battery, clock, variables, network. Pure, driven by a probe table. |
 | `vars.lua` | the shared variable table actions read and write, plus `{{name}}` expansion. |
+| `hsfs.lua` | the filesystem adapter for `store`, with atomic writes. |
 | `chooser.lua` | `hs.chooser` palettes: run, manage, reload. |
-| `editor.lua` | serves `assets/editor.html` for the base path. |
+| `editor.lua` | the `hs.httpserver` wiring for the API and `assets/editor.html`, pinned to loopback. |
 | `init.lua` | the only module that touches Hammerspoon: adapters, lifecycle (`start/reload/stop`), console logging. |
 
 The dependency rule: only `init.lua` knows that Hammerspoon exists. Everything
@@ -59,7 +60,9 @@ builds (`tests/fake_env.lua` implements the same interface for tests):
 `openFile(path)`, `typeText(text)`, `paste()`, `pressKeys(mods, key)`,
 `screenRect()`, `focusedWindowRect()`, `setFocusedWindowRect(rect)`,
 `runShell(command)`, `runAppleScript(script)`, `notify(title, text)`,
-`getClipboard()`, `setClipboard(text)`, `timerAfter(seconds, fn)`.
+`getClipboard()`, `setClipboard(text)`, `timerAfter(seconds, fn)`,
+`setVariable(name, value)`, `getVariable(name)`, `probe()`, `httpRequest(opts, callback)`,
+`aiChat(opts, callback)`.
 
 Adding a macOS capability therefore means: adapter in `init.lua`, action in
 `actions.lua`, definition in `catalog.lua` — and the editor, the palettes and
@@ -78,6 +81,10 @@ Base path `/macroforge` (default port 8099, `http://127.0.0.1:8099/macroforge/`)
 | DELETE | `/macroforge/api/macros/{id}` | delete one macro |
 | POST | `/macroforge/api/reload` | re-read macros from disk |
 | POST | `/macroforge/api/run` | run a macro (used by the editor's Run button) |
+| POST | `/macroforge/api/ai/create` | create or edit a macro from a plain-language request (202 now, the file appears when the model replies) |
+| GET | `/macroforge/api/ai/models` | the model list for the AI-create dropdown |
+| POST | `/macroforge/api/ai/ask` | ask the AI assistant about a macro (202 with a ticket id) |
+| GET | `/macroforge/api/ai/ask/{ticket}` | poll a ticket: `pending` / `done` / `error` |
 
 The editor is a single static file (`assets/editor.html`) with no build step
 and no framework, so it works offline from any browser on the same machine.
@@ -115,7 +122,7 @@ Four `hs.httpserver` contract details that are easy to get wrong:
 ./scripts/test.sh        # lua 5.3+, default binary name lua (override with LUA=...)
 ```
 
-153 tests, 0 failures. The runner is `tests/run.lua`, the fake Hammerspoon
+163 tests, 0 failures. The runner is `tests/run.lua`, the fake Hammerspoon
 environment is `tests/fake_env.lua`, and the Node-based stub-DOM smoke test is
 `tests/editor_smoke.mjs` driven by `tests/test_editor_runtime.lua`. See
 [`HARNESS.md`](HARNESS.md) for the file-by-file inventory, the env-contract
@@ -130,19 +137,18 @@ to the hardcoded `files` list in `tests/run.lua`.
 Done: hot key / typed string / app launch / window focus / timer triggers,
 application and window control, keyboard and clipboard input, shell and
 AppleScript scripting, delays, notifications, macro nesting, custom actions,
-palettes, enable/disable management, web editor, hot reload.
+palettes, enable/disable management, web editor, hot reload, `if`/`else`/`endIf`
+blocks, variables, HTTP requests and the `ai` action.
 
 Not yet implemented (highest value first):
 
 1. **File and folder triggers** — "when a file appears in X" via `hs.pathwatcher`.
-2. **Conditional actions** — `if`/`else`, "if application is frontmost", which
-   the engine can already express as a new action type.
-3. **Variables and clipboard history** — named values persisted via
-   `hs.settings`, plus a clipboard stack.
-4. **Conflict palette** — `hs.chooser` per conflict when two bindings collide,
+2. **Persisted variables and clipboard history** — named values persisted via
+   `hs.settings`, plus a clipboard stack (in-memory variables already exist).
+3. **Conflict palette** — `hs.chooser` per conflict when two bindings collide,
    replacing the current "priority or nothing".
-5. **Wireless-network and USB-device triggers** via `hs.wifi`/`hs.usb` watchers.
-6. **Editor polish** — drag-and-drop reordering, duplicate macro, import/export
+4. **Wireless-network and USB-device triggers** via `hs.wifi`/`hs.usb` watchers.
+5. **Editor polish** — drag-and-drop reordering, duplicate macro, import/export
    of the whole macro folder.
 
 Compatibility note: the code targets Lua 5.4/5.5 as well as the Lua bundled with

@@ -81,7 +81,8 @@ smoke run covers the trigger-kind chips, arrow-key navigation, template
 prefills, save feedback (status bar stamp, re-enabled button, one-time trigger
 hint), the trigger card picker, the simple-mode toggle and the AI helper
 (opening with the macro in context, asking with its id, polling a ticket to the
-answer), so those paths fail here before a browser sees them.
+answer, and re-asking replacing the pending poll), so those paths fail here
+before a browser sees them.
 
 The test is skipped, not failed, when `node` is not on PATH. To run the Node
 harness directly you need the *API payload*, not a macro file:

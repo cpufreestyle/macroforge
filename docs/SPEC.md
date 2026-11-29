@@ -111,6 +111,10 @@ never writes a file:
   `GET /api/ai/ask/<ticket>` reports `pending` / `done` / `error`. The editor
   polls every 800 ms. The router keeps the 20 most recent replies and drops the
   oldest, so polling storage cannot grow without bound.
+- **One pending question.** Asking again replaces the pending poll instead of
+  stacking a second interval; the answer area always belongs to the latest
+  question. Macro creation is single-flight too: the generate button stays
+  disabled while a request is in progress.
 - **Failures.** An HTTP 429 from the gateway is shown as a quota/rate-limit
   message instead of a raw JSON blob.
 - **Immediate feedback.** Sending shows a status line (`已发送，等待 AI 回复…`),
@@ -118,6 +122,10 @@ never writes a file:
   area. The reply area sits above the controls and the modal scrolls, so a slow
   model cannot look like a dead button. The editor page is served with
   `Cache-Control: no-store`, so a browser cannot pin an older build.
+- **Bounded cost.** Model discovery is cached (10 minutes after a success,
+  60 seconds after a failure) because it is a synchronous gateway call, and the
+  macro JSON in the prompt is capped at 8 KB so one pathological macro cannot
+  turn every question into a context-window error.
 
 Trigger and action definitions carry the vocabulary twice. `label` and
 `description` are the stable English text used by the docs, the console and the
@@ -186,6 +194,8 @@ machines on the network.
 | POST | `/macroforge/api/reload` | re-read macros from disk |
 | POST | `/macroforge/api/run` | run a macro |
 | POST | `/macroforge/api/ai/create` | create a macro from a plain-language request (async: 202 now, the macro file appears when the model replies; validated like a hand-written file) |
+| POST | `/macroforge/api/ai/ask` | ask the AI assistant about a macro (202 with a ticket id) |
+| GET | `/macroforge/api/ai/ask/{ticket}` | poll a ticket: `pending` / `done` / `error` |
 
 ### Origin policy
 

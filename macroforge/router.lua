@@ -215,12 +215,15 @@ function router:route(method, path, body, headers)
   end
 
   -- Model discovery for the editor's AI-create dropdown. Served from the
-  -- injected fetcher (loopback gateway, fetched on demand).
+  -- injected fetcher (loopback gateway, fetched on demand). The second value
+  -- says whether a refresh is still in flight, so the editor can come back
+  -- for the list instead of showing an empty dropdown forever.
   if method == "GET" and path == BASE .. "/api/ai/models" then
     if not self.aiModels then
       return send(501, json.encode({ error = "AI model discovery is not configured" }))
     end
-    return send(200, json.encode({ models = self.aiModels() }))
+    local models, pending = self.aiModels()
+    return send(200, json.encode({ models = models or {}, pending = pending and true or false }))
   end
 
   -- AI helper: a question goes in, a ticket comes back; the reply is polled
@@ -244,15 +247,30 @@ function router:route(method, path, body, headers)
     local count = 0
     for _ in pairs(self.aiAnswers) do count = count + 1 end
     if count >= 20 then
-      local oldestKey, oldestAt = nil, math.huge
+      -- Prefer dropping an answer that is already settled. Evicting a
+      -- still-pending one would make its poller see "unknown AI request"
+      -- and report a failure for a request that is still running -- and with
+      -- the AI budget now measured in minutes, a slow model can still be
+      -- pending when the twentieth question arrives.
+      local settledKey, settledAt, pendingKey, pendingAt = nil, math.huge, nil, math.huge
       for key, entry in pairs(self.aiAnswers) do
         local at = (type(entry) == "table" and entry.at) or 0
-        if at < oldestAt then oldestAt = at; oldestKey = key end
+        local settled = type(entry) == "table" and entry.status ~= "pending"
+        if settled then
+          if at < settledAt then settledAt, settledKey = at, key end
+        else
+          if at < pendingAt then pendingAt, pendingKey = at, key end
+        end
       end
-      if oldestKey then self.aiAnswers[oldestKey] = nil end
+      local victim = settledKey or pendingKey
+      if victim then self.aiAnswers[victim] = nil end
     end
 
-    local ticket = string.format("%d-%06d", os.time(), math.random(0, 999999))
+    -- A counter keeps the id unique even for two questions asked in the same
+    -- second; the timestamp alone plus a random suffix could collide and
+    -- hand one caller the other's answer.
+    self.aiTicketSeq = (self.aiTicketSeq or 0) + 1
+    local ticket = string.format("%d-%06d", os.time(), self.aiTicketSeq)
     self.aiAnswers[ticket] = { status = "pending", at = os.time() }
     self.aiAsk(request, model, macroId, function(reply, err)
       local entry = self.aiAnswers and self.aiAnswers[ticket]

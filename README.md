@@ -20,10 +20,14 @@ not an editor. Macroforge fills that gap:
 - **palette chooser** and **local web editor** with an **Apple-style macOS UI**,
   inline field tips and a dismissible quick-start card
   (window chrome with traffic lights, light/dark materials),
+- a **simple mode** that hides ids, raw JSON and error policy, plus template
+  presets for common macros,
+- an **AI assistant** that explains the selected macro, checks why it may not
+  fire, and suggests concrete fixes without editing files,
 - a dependency-free **test suite** for all of the above.
 
 Everything you add is plain text in a git repo you own, and the whole thing is
-about 3200 lines of Lua.
+about 3500 lines of Lua.
 
 ## Requirements
 
@@ -160,7 +164,8 @@ switch. The Node part skips itself when Node is absent.
 ## Status
 
 v0.1.1 — engine, triggers, chooser and editor work and are covered by tests;
-AI features (ai action, macro generation by description) call any
-OpenAI-compatible endpoint configured in settings.json.
+AI features (the `ai` action, macro generation by description, and the in-editor
+assistant that explains or debugs a macro) call any OpenAI-compatible endpoint
+configured in settings.json.
 Remaining Keyboard Maestro parity items (file triggers, USB-device triggers,
 conflict palette, macro groups) are tracked in `docs/architecture.md`.

@@ -1105,9 +1105,9 @@
     <div class="ai-chips" id="ai-help-chips"></div>
     <textarea id="ai-help-request" rows="3" placeholder="问点什么，例如：怎么让它只在 Safari 打开时触发？"></textarea>
     <input type="text" id="ai-help-model" list="ai-model-options" placeholder="模型（留空用 settings 默认）">
-    <pre class="ai-answer" id="ai-help-answer" hidden></pre>
+    <pre class="ai-answer" id="ai-help-answer" aria-live="polite" hidden></pre>
     <div class="ai-actions">
-      <span class="ai-help-status" id="ai-help-status"></span>
+      <span class="ai-help-status" id="ai-help-status" aria-live="polite"></span>
       <button type="button" id="ai-help-close" class="ghost">关闭</button>
       <button type="button" id="ai-help-go" class="primary">询问</button>
     </div>
@@ -1133,6 +1133,7 @@
     dirty: false,
     saving: false,
     simple: false,
+    aiCreating: false,
     mode: 'form',
     filter: '',
     filterKind: ''
@@ -1144,7 +1145,7 @@
 
   function pretty(value) { return JSON.stringify(value, null, 2); }
 
-  function esc(text) {
+  function toText(text) {
     return String(text === undefined || text === null ? '' : text)
   }
 
@@ -1171,7 +1172,7 @@
       return res.text().then(function (raw) {
         var data = null;
         try { data = raw ? JSON.parse(raw) : {}; }
-        catch (e) { data = { error: 'unreadable response: ' + esc(raw).slice(0, 200) }; }
+        catch (e) { data = { error: 'unreadable response: ' + toText(raw).slice(0, 200) }; }
         if (!res.ok) {
           var failure = new Error((data && data.error) || ('HTTP ' + res.status));
           failure.data = data;
@@ -1414,7 +1415,7 @@
   }
 
   function defFor(list, type) {
-    var key = esc(type).toLowerCase();
+    var key = toText(type).toLowerCase();
     for (var i = 0; i < list.length; i++) {
       if (String(list[i].type).toLowerCase() === key) return list[i];
     }
@@ -1549,7 +1550,7 @@
     body.appendChild(title);
     var pre = document.createElement('pre');
     pre.textContent = state.errors.map(function (e) {
-      return esc(e.file) + ' -- ' + esc(e.error);
+      return toText(e.file) + ' -- ' + toText(e.error);
     }).join('\n');
     body.appendChild(pre);
     var close = document.createElement('button');
@@ -1568,9 +1569,9 @@
     var query = state.filter.trim().toLowerCase();
     var kind = state.filterKind;
     return state.macros.slice().sort(function (a, b) {
-      return esc(a.name).localeCompare(esc(b.name));
+      return toText(a.name).localeCompare(toText(b.name));
     }).filter(function (macro) {
-      var haystack = (esc(macro.name) + ' ' + esc(macro.id)).toLowerCase();
+      var haystack = (toText(macro.name) + ' ' + toText(macro.id)).toLowerCase();
       if (query && haystack.indexOf(query) === -1) return false;
       var type = (macro.trigger && macro.trigger.type) || 'manual';
       return !kind || type === kind;
@@ -1758,8 +1759,8 @@
         option.textContent = choice;
         control.appendChild(option);
       });
-      control.value = value === undefined ? esc(def.default) : esc(value);
-      if (!control.value && def.default !== undefined) control.value = esc(def.default);
+      control.value = value === undefined ? toText(def.default) : toText(value);
+      if (!control.value && def.default !== undefined) control.value = toText(def.default);
       return { node: control, wrap: '', label: def.label || def.name };
     }
     if (kind === 'number') {
@@ -1767,12 +1768,12 @@
     control.type = 'number';
     control.step = 'any';
     control.dataset.number = '1';
-      control.value = value === undefined ? esc(def.default) : esc(value);
+      control.value = value === undefined ? toText(def.default) : toText(value);
       return { node: control, wrap: '', label: def.label || def.name };
     }
     control = document.createElement(kind === 'text' ? 'textarea' : 'input');
     if (kind !== 'text') control.type = 'text';
-    control.value = value === undefined ? esc(def.default) : esc(value);
+    control.value = value === undefined ? toText(def.default) : toText(value);
     if (def.placeholder) control.placeholder = def.placeholder;
     var paramName = String(def.name).toLowerCase();
     if (paramName === 'macro') control.setAttribute('list', 'macro-id-list');
@@ -1813,7 +1814,7 @@
     holder.className = 'mods';
     holder.dataset.mods = '1';
     var picked = {};
-    esc(value === undefined ? def.default : value).split(',').forEach(function (item) {
+    toText(value === undefined ? def.default : value).split(',').forEach(function (item) {
       var key = item.trim().toLowerCase();
       if (key) picked[key] = true;
     });
@@ -1986,7 +1987,7 @@
   var idAuto = true;
 
   function slugify(text) {
-    var slug = esc(text).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    var slug = toText(text).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     return slug || 'macro';
   }
 
@@ -2012,8 +2013,8 @@
   function renderForm() {
     var macro = state.current;
     if (!macro) return;
-    $('f-name').value = esc(macro.name);
-    $('f-id').value = esc(macro.id);
+    $('f-name').value = toText(macro.name);
+    $('f-id').value = toText(macro.id);
     $('f-enabled').checked = macro.enabled !== false;
     $('f-continue').checked = macro.continueOnError === true;
     updateIdHint();
@@ -2339,10 +2340,22 @@
   // collect the request and wait for the new macro file to appear.
 
   // Both AI modals suggest the gateway's model ids; fetch once per page.
+  // The server fetches the list in the background, so a first call can come
+  // back empty with pending=true. Come back for it rather than leaving the
+  // dropdown empty for the rest of the session.
   function ensureAiModels() {
     if (state.aiModels) return Promise.resolve(state.aiModels);
     return api('/api/ai/models').then(function (data) {
-      state.aiModels = (data && data.models) || [];
+      var models = (data && data.models) || [];
+      if (data && data.pending && !models.length) {
+        return new Promise(function (resolve) {
+          setTimeout(function () {
+            state.aiModels = null;
+            resolve(ensureAiModels());
+          }, 600);
+        });
+      }
+      state.aiModels = models;
       var dl = $('ai-model-options');
       dl.innerHTML = '';
       state.aiModels.forEach(function (id) {
@@ -2358,6 +2371,8 @@
     $('ai-overlay').hidden = false;
     $('ai-request').value = '';
     $('ai-request').focus();
+    $('ai-go').disabled = !!state.aiCreating;
+    $('ai-go').textContent = state.aiCreating ? '生成中…' : '生成宏';
     // With a macro selected the request can target it for editing instead of
     // creating a fresh one.
     var editRow = $('ai-edit-row');
@@ -2378,44 +2393,87 @@
   }
 
   function aiSubmit() {
+    if (state.aiCreating) {
+      toast('上一个 AI 生成还在进行，请稍候');
+      return;
+    }
     var text = $('ai-request').value.trim();
     if (!text) return;
     var editTarget = ($('ai-edit').checked && state.current) ? state.current.id : undefined;
+    state.aiCreating = true;
+    $('ai-go').disabled = true;
+    $('ai-go').textContent = '生成中…';
+    function finishAiCreate() {
+      state.aiCreating = false;
+      $('ai-go').disabled = false;
+      $('ai-go').textContent = '生成宏';
+    }
     closeAiModal();
     toast(editTarget ? 'AI 正在修改宏…' : 'AI 正在生成宏…');
     var known = {};
     state.macros.forEach(function (m) { known[m.id] = true; });
+    // For an edit, the snapshot of the stored document is the completion
+    // signal. The name is not: an AI edit usually keeps it, so waiting for a
+    // rename meant every edit ran out the clock and was reported as such.
+    var beforeEdit = null;
+    if (editTarget) {
+      var current = byId(editTarget);
+      beforeEdit = current ? JSON.stringify(current) : null;
+    }
     api('/api/ai/create', { method: 'POST', body: { request: text, model: ($('ai-model').value.trim() || undefined), id: editTarget } }).then(function () {
       var tries = 0;
-      var beforeName = (editTarget && byId(editTarget)) ? byId(editTarget).name : null;
       var timer = setInterval(function () {
         tries += 1;
-        loadAll().then(function () {
+        // Poll the macro list only: it is the small payload, and the editor
+        // reloads everything once the result is in.
+        api('/api/macros').then(function (payload) {
+          var macros = (payload && payload.macros) || [];
           if (editTarget) {
-            // An edit lands in place: the name changing is the visible signal,
-            // and the polling window closing is the fallback -- the system
-            // notification carries the authoritative result either way.
-            var m = byId(editTarget);
-            if (tries > 10 || (m && m.name !== beforeName)) {
+            var edited = null;
+            for (var i = 0; i < macros.length; i++) {
+              if (macros[i].id === editTarget) { edited = macros[i]; break; }
+            }
+            // Any change to the stored document means the edit landed; the
+            // system notification carries the authoritative result either way.
+            if (edited && beforeEdit !== null && JSON.stringify(edited) !== beforeEdit) {
               clearInterval(timer);
-              selectMacro(editTarget);
-              toast('AI 修改完成——请检查结果（详见系统通知）');
+              finishAiCreate();
+              return loadAll().then(function () {
+                selectMacro(editTarget);
+                toast('AI 修改完成——请检查结果（详见系统通知）');
+              });
+            }
+            if (tries > AI_CREATE_TRIES) {
+              clearInterval(timer);
+              finishAiCreate();
+              toast('AI 修改未完成——请看系统通知里的失败原因', 'error');
             }
             return;
           }
           var fresh = null;
-          state.macros.forEach(function (m) { if (!known[m.id]) fresh = m; });
+          for (var j = 0; j < macros.length; j++) {
+            if (!known[macros[j].id]) { fresh = macros[j]; break; }
+          }
           if (fresh) {
             clearInterval(timer);
-            toast('AI 已创建宏「' + (fresh.name || fresh.id) + '」');
-            selectMacro(fresh.id);
-          } else if (tries > 10) {
+            finishAiCreate();
+            return loadAll().then(function () {
+              toast('AI 已创建宏「' + (fresh.name || fresh.id) + '」');
+              selectMacro(fresh.id);
+            });
+          }
+          if (tries > AI_CREATE_TRIES) {
             clearInterval(timer);
+            finishAiCreate();
             toast('AI 生成未完成——请看系统通知里的失败原因', 'error');
           }
+        }).catch(function () {
+          // A transient API hiccup must not end the wait; the next tick tries
+          // again until the window closes.
         });
-      }, 1500);
+      }, AI_CREATE_INTERVAL_MS);
     }).catch(function (err) {
+      finishAiCreate();
       toast('AI 生成失败：' + err.message, 'error');
     });
   }
@@ -2480,6 +2538,10 @@
       toast('先写一个问题', 'error');
       return;
     }
+    // A second question replaces the pending poll. Without this the old
+    // interval keeps running and two replies race for the same answer node.
+    if (aiHelpPoll) { clearInterval(aiHelpPoll); aiHelpPoll = null; }
+    if (aiHelpTimer) { clearInterval(aiHelpTimer); aiHelpTimer = null; }
     $('ai-help-request').value = request;
     var answer = $('ai-help-answer');
     answer.hidden = false;
@@ -2792,7 +2854,7 @@
     }
     loadAll().then(function () {
       var sorted = state.macros.slice().sort(function (a, b) {
-        return esc(a.name).localeCompare(esc(b.name));
+        return toText(a.name).localeCompare(toText(b.name));
       });
       // Auto-select the first macro alphabetically, but never overwrite a
       // selection the ?id= deep link already made inside loadAll().

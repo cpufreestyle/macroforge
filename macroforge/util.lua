@@ -92,4 +92,41 @@ function util.uniqueId(id, exists)
   return candidate
 end
 
+-- Encode a macro for an AI prompt without exceeding a byte budget.
+--
+-- The prompt carries the macro as JSON so the model can talk about it. A
+-- macro with many actions can be large, and cutting the encoded text
+-- mid-string leaves the model reading a document that no longer parses --
+-- it then answers about the broken JSON instead of the macro. So whole
+-- actions are dropped from the end instead, which keeps the JSON valid.
+--
+-- Returns the encoded JSON, how many actions were dropped, and whether the
+-- text still had to be cut (one action bigger than the entire budget).
+function util.encodeMacroForPrompt(macro, maxBytes)
+  local json = require("macroforge.json")
+  if type(macro) ~= "table" then return json.encode(macro), 0, false end
+  local actions = type(macro.actions) == "table" and macro.actions or {}
+  -- Copy the action list: dropping from the macro itself would mutate the
+  -- store's copy of a macro the user still owns.
+  local kept = {}
+  for index, action in ipairs(actions) do kept[index] = action end
+  local function build(list)
+    local copy = {}
+    for key, value in pairs(macro) do copy[key] = value end
+    copy.actions = list
+    return json.encode(copy)
+  end
+  local encoded = build(kept)
+  if #encoded <= maxBytes then return encoded, 0, false end
+  local dropped = 0
+  while #kept > 0 do
+    table.remove(kept)
+    dropped = dropped + 1
+    encoded = build(kept)
+    if #encoded <= maxBytes then return encoded, dropped, false end
+  end
+  -- Not even an action-less macro fits the budget, so the text has to go.
+  return encoded:sub(1, maxBytes), dropped, true
+end
+
 return util

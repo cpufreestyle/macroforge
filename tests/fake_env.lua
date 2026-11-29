@@ -100,6 +100,9 @@ function fake.new()
   env.ai = {}
   -- The production bridges settle outbound HTTP within this budget.
   env.httpTimeoutSeconds = 30
+  -- The AI path gets its own, longer budget: an LLM round trip takes tens of
+  -- seconds even on a loopback gateway.
+  env.aiTimeoutSeconds = 120
   env.aiCalls = {}
   env.aiReplyText = "模拟回复"
   env.aiChatError = nil

@@ -693,6 +693,12 @@ check("clicking ask shows an immediate pending status",
   "status=" + JSON.stringify(byIdOf("ai-help-status").textContent)
   + " label=" + JSON.stringify(byIdOf("ai-help-go").textContent)
   + " disabled=" + byIdOf("ai-help-go").disabled);
+quickPrompt.dispatch("click", { target: quickPrompt });
+check("re-asking replaces the pending poll instead of stacking it",
+  byIdOf("ai-help-status").textContent.includes("已发送")
+  && byIdOf("ai-help-go").disabled === true,
+  "status=" + JSON.stringify(byIdOf("ai-help-status").textContent)
+  + " disabled=" + byIdOf("ai-help-go").disabled);
 await new Promise((resolve) => setTimeout(resolve, 1100));
 check("a quick prompt asks with the current macro attached",
   aiPosted !== null && aiPosted.id === "macro-1" && aiPosted.request.includes("解释这个宏"),

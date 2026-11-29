@@ -228,7 +228,11 @@ local function buildEnv(hsInstance, notify)
       settled = true
       callback(reply, err)
     end
-    local budget = env.httpTimeoutSeconds or 30
+    -- An LLM round trip is much slower than an ordinary HTTP call: a real
+    -- gateway needs tens of seconds for a single prompt, so sharing the
+    -- plain-HTTP budget made every AI call fail at 30s. The AI budget is its
+    -- own setting (aiTimeoutSeconds) and defaults to two minutes.
+    local budget = env.aiTimeoutSeconds or 120
     hsInstance.timer.doAfter(budget, function()
       settle(nil, "AI 请求超时（" .. tostring(budget) .. "s）")
     end)
@@ -275,6 +279,9 @@ local function defaultSettings()
     editorPort    = 8099,
     menubar       = true,
     requestTimeoutSeconds = 30,
+    -- An LLM round trip takes tens of seconds even on a loopback gateway,
+    -- so the AI path gets its own budget instead of the 30s HTTP one.
+    aiTimeoutSeconds = 120,
     ai            = { endpoint = "", model = "", apiKey = "" },
   }
 end
@@ -543,28 +550,54 @@ function Macroforge.startEditor()
   end
 
   -- The model list behind the editor's AI-create dropdown. Derived from the
-  -- configured endpoint (.../v1/chat/completions -> .../v1/models). A
-  -- synchronous request is fine: the gateway is on loopback and the editor
-  -- fetches the list once per modal open. Errors yield an empty list -- the
-  -- free-text input keeps working either way.
-  local function aiModels()
+  -- configured endpoint (.../v1/chat/completions -> .../v1/models).
+  --
+  -- The fetch is asynchronous on purpose. hs.http.doRequest blocks the whole
+  -- Hammerspoon main thread until the gateway answers, and the editor's HTTP
+  -- API runs on that same thread -- so a slow or wedged gateway would freeze
+  -- the editor and every macro trigger for up to a minute. The list is
+  -- refreshed in the background and the endpoint serves whatever is cached.
+  -- Successes live 10 minutes, failures 60 seconds, so a dead gateway is not
+  -- hammered. A cold cache answers empty and reports that a fetch is in
+  -- flight; the editor comes back for it.
+  local modelCache = { at = 0, ttl = 0, models = {}, fetching = false }
+
+  local function fetchModelsAsync()
+    if modelCache.fetching then return end
     local ai = state.env.ai or {}
-    if type(ai.endpoint) ~= "string" or ai.endpoint == "" then return {} end
+    if type(ai.endpoint) ~= "string" or ai.endpoint == "" then return end
     local modelsUrl = ai.endpoint:match("^(.*)/chat/completions$")
-    if not modelsUrl then return {} end
+    if not modelsUrl then return end
     modelsUrl = modelsUrl .. "/models"
     local headers = nil
     if type(ai.apiKey) == "string" and ai.apiKey ~= "" then
       headers = { ["Authorization"] = "Bearer " .. ai.apiKey }
     end
-    local status, body = state.hs.http.doRequest(modelsUrl, "GET", nil, headers)
-    if not status or status < 200 or status >= 300 then return {} end
-    local data = require("macroforge.json").decode(body or "")
-    local out = {}
-    for _, m in ipairs((data and data.data) or {}) do
-      if type(m.id) == "string" then out[#out + 1] = m.id end
-    end
-    return out
+    modelCache.fetching = true
+    state.hs.http.doAsyncRequest(modelsUrl, "GET", nil, headers, function(status, body)
+      if not state then return end
+      modelCache.fetching = false
+      if not status or status < 200 or status >= 300 then
+        modelCache = { at = os.time(), ttl = 60, models = modelCache.models }
+        return
+      end
+      local data = require("macroforge.json").decode(body or "")
+      local out = {}
+      for _, m in ipairs((data and data.data) or {}) do
+        if type(m.id) == "string" then out[#out + 1] = m.id end
+      end
+      modelCache = { at = os.time(), ttl = 600, models = out }
+    end)
+  end
+
+  -- Returns the cached model list and whether a refresh is still in flight.
+  local function aiModels()
+    local ai = state.env.ai or {}
+    if type(ai.endpoint) ~= "string" or ai.endpoint == "" then return {}, false end
+    local now = os.time()
+    if now - modelCache.at < modelCache.ttl then return modelCache.models, false end
+    fetchModelsAsync()
+    return modelCache.models, modelCache.fetching
   end
 
   -- The editor's AI helper. It answers questions about the current macro and
@@ -592,8 +625,18 @@ function Macroforge.startEditor()
       "触发器：hotkey(key*,mods)、typed(string*)、appLaunch(app*)、windowFocused(app*)、interval(minutes*)；没有 trigger 只能手动运行。"
     lines[#lines + 1] = "文本参数里 {{变量名}} 读取 setVariable 存入的值。"
     if macro then
+      -- Keep a pathological macro from turning into a context-window error.
+      -- Whole actions are dropped rather than the encoded text cut, so the
+      -- model still reads valid JSON.
+      local encoded, dropped, cut = util.encodeMacroForPrompt(macro, 8000)
       lines[#lines + 1] = "当前宏 JSON："
-      lines[#lines + 1] = json.encode(macro)
+      lines[#lines + 1] = encoded
+      if dropped > 0 then
+        lines[#lines + 1] = "（宏太长，已省略最后 " .. tostring(dropped) .. " 个动作）"
+      end
+      if cut then
+        lines[#lines + 1] = "（宏太长，内容被截断）"
+      end
     else
       lines[#lines + 1] = "当前没有选中宏。"
     end
@@ -681,6 +724,10 @@ function Macroforge.start(opts)
   -- Outbound HTTP (ai + httpRequest) settles within this budget; a wedged
   -- gateway must release the macro instead of leaking its re-entry guard.
   env.httpTimeoutSeconds = state.settings.requestTimeoutSeconds or 30
+  -- The AI path needs a longer budget: a single prompt takes tens of seconds
+  -- to answer even on a loopback gateway, and the 30s HTTP budget made every
+  -- AI call fail with a timeout before the model replied.
+  env.aiTimeoutSeconds = state.settings.aiTimeoutSeconds or 120
 
   Macroforge.bindTriggers()
 
